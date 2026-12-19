@@ -1,0 +1,338 @@
+{
+  "entities": {
+    "Release": {
+      "title": "Release",
+      "description": "An official IDLEB GAME application release or update with changelog notes and download source.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string",
+          "description": "Semantic version string such as 2.4.0",
+          "minLength": 1,
+          "maxLength": 40,
+          "pattern": "^v?[0-9]+(\\.[0-9]+){1,3}([a-zA-Z0-9.-]{0,16})?$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short Arabic headline summarizing the update",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "summary": {
+          "type": "string",
+          "description": "Overview paragraph describing what changed in this version",
+          "minLength": 0,
+          "maxLength": 1500
+        },
+        "category": {
+          "type": "string",
+          "description": "Release classification",
+          "enum": ["major", "feature", "bugfix", "security"]
+        },
+        "changelog": {
+          "type": "array",
+          "description": "Bounded list of concise bullet-point changes (max 30 items)"
+        },
+        "downloadUrl": {
+          "type": "string",
+          "description": "Direct HTTPS download URL or relative /api/downloads/ path",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "storageType": {
+          "type": "string",
+          "description": "Whether the APK is hosted on the server or external URL",
+          "enum": ["server", "external"]
+        },
+        "serverFileName": {
+          "type": "string",
+          "description": "Sanitized server filename when storageType is server",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "fileSize": {
+          "type": "string",
+          "description": "Human-readable file size such as 38.4 MB",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "sha256": {
+          "type": "string",
+          "description": "Optional SHA-256 hex digest for integrity verification",
+          "minLength": 0,
+          "maxLength": 64
+        },
+        "minAndroid": {
+          "type": "string",
+          "description": "Minimum supported Android version",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "releaseDate": {
+          "type": "string",
+          "description": "Display release date in YYYY-MM-DD format",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "isPublished": {
+          "type": "boolean",
+          "description": "Whether the release is publicly visible for download"
+        },
+        "isLatest": {
+          "type": "boolean",
+          "description": "Whether this release is highlighted as the recommended latest version"
+        },
+        "authorUid": {
+          "type": "string",
+          "description": "UID of the verified admin who created the release",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update"
+        }
+      },
+      "required": [
+        "version",
+        "title",
+        "summary",
+        "category",
+        "changelog",
+        "downloadUrl",
+        "storageType",
+        "fileSize",
+        "minAndroid",
+        "releaseDate",
+        "isPublished",
+        "isLatest",
+        "authorUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SiteSettings": {
+      "title": "SiteSettings",
+      "description": "Public brand details, official social channels, and support contact links configured by the admin.",
+      "type": "object",
+      "properties": {
+        "appName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "tagline": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 180
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 600
+        },
+        "telegramChannel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 250
+        },
+        "telegramSupport": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 250
+        },
+        "whatsappChannel": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 250
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30
+        },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 30
+        },
+        "supportEmail": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "instagramUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 250
+        },
+        "facebookUrl": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 250
+        },
+        "announcement": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 240
+        },
+        "updatedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "appName",
+        "tagline",
+        "description",
+        "telegramChannel",
+        "telegramSupport",
+        "whatsappChannel",
+        "whatsappNumber",
+        "phoneNumber",
+        "supportEmail",
+        "instagramUrl",
+        "facebookUrl",
+        "announcement",
+        "updatedByUid",
+        "updatedAt"
+      ]
+    },
+    "DownloadStat": {
+      "title": "DownloadStat",
+      "description": "Isolated download counter document linked to a published release.",
+      "type": "object",
+      "properties": {
+        "releaseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "count": {
+          "type": "integer",
+          "description": "Total download count incremented strictly by 1"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["releaseId", "count", "updatedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Authorized admin record allowing access to management console and Firestore writes.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 80
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin"]
+        },
+        "addedByUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "addedByUid", "createdAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable append-only administrative activity log entry.",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "release_created",
+            "release_updated",
+            "release_deleted",
+            "file_uploaded",
+            "file_deleted",
+            "settings_updated",
+            "admin_added",
+            "admin_removed"
+          ]
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300
+        },
+        "actorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorEmail": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["action", "summary", "actorUid", "actorEmail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/releases/{releaseId}": {
+      "schema": { "$ref": "#/entities/Release" },
+      "description": "Publicly readable published app releases and full changelog entries; writable strictly by verified admins."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SiteSettings" },
+      "description": "Public site configuration stored at settings/public; writable strictly by verified admins."
+    },
+    "/stats/{releaseId}": {
+      "schema": { "$ref": "#/entities/DownloadStat" },
+      "description": "Isolated download counters per release; public may only increment count by exactly 1 on published releases."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Privileged admin access control registry; readable by self or admins, writable strictly by owner admin."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Immutable append-only security and operations audit log; strictly admin-only read/create, never update/delete."
+    }
+  }
+}

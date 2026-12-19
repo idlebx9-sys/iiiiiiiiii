@@ -1,0 +1,6 @@
+{
+  "name": "IDLEB GAME",
+  "description": "الموقع الرسمي لتحميل تطبيق IDLEB GAME لشحن الألعاب والتطبيقات مع سجل التحديثات ولوحة إدارة محمية.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
