@@ -8,5 +8,11 @@
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*"]
-  }
+  },
+  "kv_namespaces": [
+    {
+      "binding": "IDLEB_KV",
+      "id": "069d4df33f954a4f95b8287141810332"
+    }
+  ]
 }
