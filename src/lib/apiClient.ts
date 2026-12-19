@@ -4,16 +4,20 @@ import type {
   ServerUploadedFile,
   SiteSettings,
 } from '../types';
+import { DEFAULT_SITE_SETTINGS } from '../types';
 
 export interface PublicPortalData {
   releases: ReleaseRecord[];
   settings: SiteSettings;
   stats: Record<string, number>;
+  storageWarning?: string;
 }
 
 export interface AuthStateResponse {
   configured: boolean;
-  mode: 'setup' | 'login' | 'env';
+  mode: 'setup' | 'login' | 'env' | 'offline';
+  storageReady?: boolean;
+  message?: string;
 }
 
 export interface AuthSessionResponse {
@@ -31,6 +35,8 @@ export interface AdminDashboardData {
   auditLogs: AuditLogRecord[];
   serverFiles: ServerUploadedFile[];
   maxUploadBytes: number;
+  storageReady?: boolean;
+  r2Ready?: boolean;
 }
 
 export interface ReleasePayload {
@@ -73,8 +79,25 @@ export interface UploadApkResult {
   sha256: string;
 }
 
+const BACKEND_MISSING_ERROR =
+  'الخادم الخلفي (/api) غير مفعّل على هذه الاستضافة. يرجى التحقق من إعدادات Cloudflare Worker.';
+
 async function parseJsonOrThrow<T>(res: Response): Promise<T> {
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    if (res.status === 404 || res.status === 405 || contentType.includes('text/html')) {
+      throw new Error(BACKEND_MISSING_ERROR);
+    }
+    throw new Error('حدث خطأ أثناء الاتصال بالخادم.');
+  }
+
+  let data: T & { error?: string };
+  try {
+    data = (await res.json()) as T & { error?: string };
+  } catch {
+    throw new Error('استجابة غير صالحة من الخادم.');
+  }
+
   if (!res.ok) {
     throw new Error(data.error || 'حدث خطأ أثناء الاتصال بالخادم.');
   }
@@ -91,10 +114,41 @@ function bearerHeaders(token: string, json = false): Record<string, string> {
   return headers;
 }
 
-// Public API
+function normalizeSettings(raw: unknown): SiteSettings {
+  const obj = raw && typeof raw === 'object' ? (raw as Partial<SiteSettings>) : {};
+  return {
+    appName: typeof obj.appName === 'string' && obj.appName.trim() ? obj.appName : DEFAULT_SITE_SETTINGS.appName,
+    tagline: typeof obj.tagline === 'string' ? obj.tagline : DEFAULT_SITE_SETTINGS.tagline,
+    description: typeof obj.description === 'string' ? obj.description : DEFAULT_SITE_SETTINGS.description,
+    telegramChannel: typeof obj.telegramChannel === 'string' ? obj.telegramChannel : '',
+    telegramSupport: typeof obj.telegramSupport === 'string' ? obj.telegramSupport : '',
+    whatsappChannel: typeof obj.whatsappChannel === 'string' ? obj.whatsappChannel : '',
+    whatsappNumber: typeof obj.whatsappNumber === 'string' ? obj.whatsappNumber : '',
+    phoneNumber: typeof obj.phoneNumber === 'string' ? obj.phoneNumber : '',
+    supportEmail: typeof obj.supportEmail === 'string' ? obj.supportEmail : '',
+    instagramUrl: typeof obj.instagramUrl === 'string' ? obj.instagramUrl : '',
+    facebookUrl: typeof obj.facebookUrl === 'string' ? obj.facebookUrl : '',
+    announcement: typeof obj.announcement === 'string' ? obj.announcement : '',
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
+  };
+}
+
+// Public API — strictly validates response shapes so the UI never crashes
 export async function fetchPublicPortal(): Promise<PublicPortalData> {
-  const res = await fetch('/api/public/portal');
-  return parseJsonOrThrow<PublicPortalData>(res);
+  const res = await fetch('/api/public/portal', {
+    headers: { Accept: 'application/json' },
+  });
+  const data = await parseJsonOrThrow<Partial<PublicPortalData>>(res);
+
+  return {
+    releases: Array.isArray(data.releases) ? data.releases : [],
+    settings: normalizeSettings(data.settings),
+    stats:
+      data.stats && typeof data.stats === 'object' && !Array.isArray(data.stats)
+        ? data.stats
+        : {},
+    storageWarning: typeof data.storageWarning === 'string' ? data.storageWarning : undefined,
+  };
 }
 
 export async function trackPublicDownload(releaseId: string): Promise<number | null> {
@@ -103,6 +157,8 @@ export async function trackPublicDownload(releaseId: string): Promise<number | n
       method: 'POST',
     });
     if (!res.ok) return null;
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.includes('application/json')) return null;
     const data = (await res.json()) as { count?: number };
     return typeof data.count === 'number' ? data.count : null;
   } catch {
@@ -112,8 +168,27 @@ export async function trackPublicDownload(releaseId: string): Promise<number | n
 
 // Auth API
 export async function fetchAdminAuthState(): Promise<AuthStateResponse> {
-  const res = await fetch('/api/admin/auth-state');
-  return parseJsonOrThrow<AuthStateResponse>(res);
+  try {
+    const res = await fetch('/api/admin/auth-state', {
+      headers: { Accept: 'application/json' },
+    });
+    const data = await parseJsonOrThrow<AuthStateResponse>(res);
+    if (
+      data.mode !== 'setup' &&
+      data.mode !== 'login' &&
+      data.mode !== 'env' &&
+      data.mode !== 'offline'
+    ) {
+      return { configured: false, mode: 'offline', message: BACKEND_MISSING_ERROR };
+    }
+    return data;
+  } catch (err) {
+    return {
+      configured: false,
+      mode: 'offline',
+      message: err instanceof Error ? err.message : BACKEND_MISSING_ERROR,
+    };
+  }
 }
 
 export async function setupAdminAccount(
@@ -122,7 +197,7 @@ export async function setupAdminAccount(
 ): Promise<AuthSessionResponse> {
   const res = await fetch('/api/admin/setup', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ username, password }),
   });
   return parseJsonOrThrow<AuthSessionResponse>(res);
@@ -134,7 +209,7 @@ export async function loginAdmin(
 ): Promise<AuthSessionResponse> {
   const res = await fetch('/api/admin/login', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({ username, password }),
   });
   return parseJsonOrThrow<AuthSessionResponse>(res);
@@ -164,9 +239,24 @@ export async function changeAdminCredentials(
 // Admin Dashboard CRUD API
 export async function fetchAdminDashboard(token: string): Promise<AdminDashboardData> {
   const res = await fetch('/api/admin/dashboard', {
-    headers: bearerHeaders(token),
+    headers: { ...bearerHeaders(token), Accept: 'application/json' },
   });
-  return parseJsonOrThrow<AdminDashboardData>(res);
+  const data = await parseJsonOrThrow<Partial<AdminDashboardData>>(res);
+  return {
+    username: typeof data.username === 'string' ? data.username : 'admin',
+    authMode: data.authMode === 'env' ? 'env' : 'store',
+    releases: Array.isArray(data.releases) ? data.releases : [],
+    settings: normalizeSettings(data.settings),
+    stats:
+      data.stats && typeof data.stats === 'object' && !Array.isArray(data.stats)
+        ? data.stats
+        : {},
+    auditLogs: Array.isArray(data.auditLogs) ? data.auditLogs : [],
+    serverFiles: Array.isArray(data.serverFiles) ? data.serverFiles : [],
+    maxUploadBytes: typeof data.maxUploadBytes === 'number' ? data.maxUploadBytes : 150 * 1024 * 1024,
+    storageReady: data.storageReady !== false,
+    r2Ready: data.r2Ready !== false,
+  };
 }
 
 export async function createReleaseApi(
@@ -214,7 +304,7 @@ export async function updateSiteSettingsApi(
     body: JSON.stringify(payload),
   });
   const data = await parseJsonOrThrow<{ settings: SiteSettings }>(res);
-  return data.settings;
+  return normalizeSettings(data.settings);
 }
 
 export function uploadApkWithProgress(

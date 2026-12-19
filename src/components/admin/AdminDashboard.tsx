@@ -45,7 +45,8 @@ export function AdminDashboard({
   const [activeTab, setActiveTab] = useState<AdminTab>('releases');
 
   // Auth state (Bearer session token lives strictly in React memory)
-  const [authMode, setAuthMode] = useState<'loading' | 'setup' | 'login' | 'env'>('loading');
+  const [authMode, setAuthMode] = useState<'loading' | 'setup' | 'login' | 'env' | 'offline'>('loading');
+  const [offlineMessage, setOfflineMessage] = useState<string | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [username, setUsername] = useState<string>('');
   const [sessionMode, setSessionMode] = useState<'env' | 'store'>('store');
@@ -70,8 +71,10 @@ export function AdminDashboard({
     try {
       const state = await fetchAdminAuthState();
       setAuthMode(state.mode);
+      setOfflineMessage(state.message || null);
     } catch {
-      setAuthMode('login');
+      setAuthMode('offline');
+      setOfflineMessage('تعذر الاتصال بالخادم الخلفي (/api).');
     }
   }, []);
 
@@ -191,6 +194,60 @@ export function AdminDashboard({
         <div className="text-center space-y-4">
           <BrandLogo className="w-14 h-14 rounded-xl mx-auto" alt="IDLEB GAME" />
           <p className="text-sm text-[#A69EC0]">جاري التحقق من حالة الأمان...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!token && authMode === 'offline') {
+    return (
+      <div
+        dir="rtl"
+        className="min-h-screen bg-[#0A0810] text-white flex items-center justify-center p-6"
+      >
+        <div className="max-w-lg w-full rounded-2xl bg-[#13101E] border border-[#4A1C28] p-8 space-y-5">
+          <div className="flex items-center gap-3.5">
+            <BrandLogo className="w-12 h-12 rounded-xl" alt="IDLEB GAME" />
+            <div>
+              <h1 className="text-xl font-bold text-white">يلزم ربط الخادم على Cloudflare</h1>
+              <p className="text-xs text-[#FCA5A5]">لوحة الإدارة لا تعمل على الاستضافة الثابتة وحدها</p>
+            </div>
+          </div>
+
+          <p className="text-sm text-[#E5E0F2] leading-relaxed">
+            {offlineMessage || 'تعذر الوصول إلى مسار الخادم الخلفي (/api) أو قاعدة البيانات.'}
+          </p>
+
+          <ul className="space-y-2 text-xs text-[#A69EC0] leading-relaxed list-disc pr-5">
+            <li>
+              تأكد من ربط المشروع في Cloudflare عبر ملف <span dir="ltr" className="font-mono text-[#C4B5FD]">wrangler.jsonc</span> لتفعيل <span dir="ltr" className="font-mono text-[#C4B5FD]">worker.ts</span>.
+            </li>
+            <li>
+              اربط مساحة تخزين <span dir="ltr" className="font-mono text-[#C4B5FD]">KV Namespace</span> باسم <span dir="ltr" className="font-mono text-[#C4B5FD]">IDLEB_KV</span> لحفظ الإصدارات وروابط التواصل.
+            </li>
+            <li>
+              أضف المتغيرات <span dir="ltr" className="font-mono text-[#C4B5FD]">ADMIN_USERNAME</span> و <span dir="ltr" className="font-mono text-[#C4B5FD]">ADMIN_PASSWORD</span> كـ Secrets داخل إعدادات Cloudflare.
+            </li>
+          </ul>
+
+          <div className="flex flex-wrap gap-3 pt-2">
+            <button
+              type="button"
+              onClick={() => void loadAuthState()}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#5D10D6] hover:bg-[#7228EA] text-white transition-colors"
+            >
+              <RefreshCw className="w-4 h-4" />
+              <span>إعادة الفحص</span>
+            </button>
+            <button
+              type="button"
+              onClick={onBackToSite}
+              className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg border border-[#241D3A] text-[#A69EC0] hover:text-white transition-colors"
+            >
+              <ArrowRight className="w-4 h-4" />
+              <span>العودة إلى الموقع الرئيسي</span>
+            </button>
+          </div>
         </div>
       </div>
     );

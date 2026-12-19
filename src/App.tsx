@@ -96,9 +96,9 @@ export default function App() {
         />
       ) : (
         <PublicPortal
-          releases={releases}
+          releases={Array.isArray(releases) ? releases : []}
           settings={settings}
-          stats={stats}
+          stats={stats && typeof stats === 'object' ? stats : {}}
           loading={loading}
           error={error}
           onRetry={loadPublicData}
