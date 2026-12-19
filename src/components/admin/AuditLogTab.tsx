@@ -12,7 +12,7 @@ export function AuditLogTab({ logs }: AuditLogTabProps) {
       <div>
         <h1 className="text-2xl font-bold text-white mb-1">سجل النشاطات الأمني</h1>
         <p className="text-sm text-[#A69EC0]">
-          سجل توثيق غير قابل للتعديل أو الحذف يعرض جميع الإجراءات الإدارية التي تمت على الموقع.
+          سجل توثيق يعرض محاولات الدخول الناجحة والفاشلة وجميع الإجراءات الإدارية التي تمت على الموقع.
         </p>
       </div>
 
@@ -29,7 +29,7 @@ export function AuditLogTab({ logs }: AuditLogTabProps) {
                 <th className="py-3.5 px-4 font-semibold">التاريخ والوقت</th>
                 <th className="py-3.5 px-4 font-semibold">نوع العملية</th>
                 <th className="py-3.5 px-4 font-semibold">التفاصيل</th>
-                <th className="py-3.5 px-4 font-semibold">المنفذ</th>
+                <th className="py-3.5 px-4 font-semibold">المستخدم</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#241D3A]">
@@ -41,7 +41,11 @@ export function AuditLogTab({ logs }: AuditLogTabProps) {
                   >
                     {formatTimestamp(log.createdAt)}
                   </td>
-                  <td className="py-3.5 px-4 text-xs font-semibold text-[#C4B5FD] whitespace-nowrap">
+                  <td
+                    className={`py-3.5 px-4 text-xs font-semibold whitespace-nowrap ${
+                      log.action === 'admin_login_failed' ? 'text-[#FCA5A5]' : 'text-[#C4B5FD]'
+                    }`}
+                  >
                     {AUDIT_ACTION_LABELS[log.action] || log.action}
                   </td>
                   <td className="py-3.5 px-4 text-[#E5E0F2]">{log.summary}</td>
@@ -49,7 +53,7 @@ export function AuditLogTab({ logs }: AuditLogTabProps) {
                     dir="ltr"
                     className="py-3.5 px-4 font-mono text-xs text-[#A69EC0] whitespace-nowrap text-right"
                   >
-                    {log.actorEmail}
+                    {log.actor}
                   </td>
                 </tr>
               ))}

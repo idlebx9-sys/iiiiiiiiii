@@ -4,7 +4,6 @@ import {
   Copy,
   Download,
   ExternalLink,
-  Lock,
   Mail,
   MessageCircle,
   Phone,
@@ -37,7 +36,6 @@ interface PublicPortalProps {
   error: string | null;
   onRetry: () => void;
   onDownload: (release: ReleaseRecord) => void;
-  onOpenAdmin: () => void;
 }
 
 type FilterValue = 'all' | ReleaseCategory;
@@ -58,7 +56,6 @@ export function PublicPortal({
   error,
   onRetry,
   onDownload,
-  onOpenAdmin,
 }: PublicPortalProps) {
   const [filter, setFilter] = useState<FilterValue>('all');
   const [searchQuery, setSearchQuery] = useState('');
@@ -739,17 +736,12 @@ export function PublicPortal({
             <a href="#releases" className="hover:text-white transition-colors whitespace-nowrap">
               الإصدارات
             </a>
+            <a href="#install" className="hover:text-white transition-colors whitespace-nowrap">
+              طريقة التثبيت
+            </a>
             <a href="#contact" className="hover:text-white transition-colors whitespace-nowrap">
               التواصل
             </a>
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="inline-flex items-center gap-1.5 text-[#A69EC0] hover:text-white transition-colors whitespace-nowrap"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>لوحة الإدارة</span>
-            </button>
           </div>
         </div>
       </footer>

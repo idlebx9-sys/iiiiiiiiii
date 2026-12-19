@@ -1,5 +1,3 @@
-import type { Timestamp } from 'firebase/firestore';
-
 export type ReleaseCategory = 'major' | 'feature' | 'bugfix' | 'security';
 export type StorageType = 'server' | 'external';
 
@@ -19,9 +17,8 @@ export interface ReleaseRecord {
   releaseDate: string;
   isPublished: boolean;
   isLatest: boolean;
-  authorUid: string;
-  createdAt: Timestamp | null;
-  updatedAt: Timestamp | null;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface SiteSettings {
@@ -37,23 +34,7 @@ export interface SiteSettings {
   instagramUrl: string;
   facebookUrl: string;
   announcement: string;
-  updatedByUid: string;
-  updatedAt: Timestamp | null;
-}
-
-export interface DownloadStat {
-  releaseId: string;
-  count: number;
-  updatedAt: Timestamp | null;
-}
-
-export interface AdminUserRecord {
-  uid: string;
-  email: string;
-  displayName: string;
-  role: 'owner' | 'admin';
-  addedByUid: string;
-  createdAt: Timestamp | null;
+  updatedAt: string;
 }
 
 export type AuditAction =
@@ -63,16 +44,17 @@ export type AuditAction =
   | 'file_uploaded'
   | 'file_deleted'
   | 'settings_updated'
-  | 'admin_added'
-  | 'admin_removed';
+  | 'admin_setup'
+  | 'admin_login'
+  | 'admin_login_failed'
+  | 'credentials_changed';
 
 export interface AuditLogRecord {
   id: string;
   action: AuditAction;
   summary: string;
-  actorUid: string;
-  actorEmail: string;
-  createdAt: Timestamp | null;
+  actor: string;
+  createdAt: string;
 }
 
 export interface ServerUploadedFile {
@@ -97,13 +79,15 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction, string> = {
   file_uploaded: 'رفع ملف APK',
   file_deleted: 'حذف ملف APK',
   settings_updated: 'تحديث بيانات التواصل',
-  admin_added: 'إضافة مدير',
-  admin_removed: 'إزالة مدير',
+  admin_setup: 'إعداد حساب المدير',
+  admin_login: 'تسجيل دخول ناجح',
+  admin_login_failed: 'محاولة دخول فاشلة',
+  credentials_changed: 'تغيير بيانات الدخول',
 };
 
-export const DEFAULT_SITE_SETTINGS: Omit<SiteSettings, 'updatedByUid' | 'updatedAt'> = {
+export const DEFAULT_SITE_SETTINGS: Omit<SiteSettings, 'updatedAt'> = {
   appName: 'IDLEB GAME',
-  tagline: 'شحن الألعاب والتطبيقات من مكان واحد',
+  tagline: 'اشحن ألعابك والتطبيقات بسرعة وأمان من مكان واحد',
   description:
     'يمكنك تحميل النسخة المباشرة من التطبيق ومتابعة الإصدارات وسجل التحديثات وروابط التواصل الرسمية.',
   telegramChannel: '',
@@ -118,4 +102,4 @@ export const DEFAULT_SITE_SETTINGS: Omit<SiteSettings, 'updatedByUid' | 'updated
 };
 
 export const LOGO_PATH = '/assets/aistudio/WhatsApp_Image_2026-12-19_at_6.32.23_AM_10eafd31.jpeg';
-export const OWNER_ADMIN_EMAIL = 'idlebx9@gmail.com';
+export const ADMIN_ROUTE_SLUG = 'adminidleb';

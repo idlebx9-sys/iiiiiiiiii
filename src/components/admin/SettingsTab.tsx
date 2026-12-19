@@ -1,17 +1,17 @@
 import { useEffect, useState } from 'react';
-import type { User } from 'firebase/auth';
 import { Save, X } from 'lucide-react';
-import { saveSiteSettings } from '../../lib/dataService';
+import { updateSiteSettingsApi } from '../../lib/apiClient';
 import { siteSettingsInputSchema } from '../../lib/validation';
 import { DEFAULT_SITE_SETTINGS, type SiteSettings } from '../../types';
 
 interface SettingsTabProps {
-  user: User;
+  token: string;
   settings: SiteSettings | null;
   onRefresh: () => Promise<void>;
+  onUnauthorized: () => void;
 }
 
-export function SettingsTab({ user, settings, onRefresh }: SettingsTabProps) {
+export function SettingsTab({ token, settings, onRefresh, onUnauthorized }: SettingsTabProps) {
   const [form, setForm] = useState({
     appName: settings?.appName ?? DEFAULT_SITE_SETTINGS.appName,
     tagline: settings?.tagline ?? DEFAULT_SITE_SETTINGS.tagline,
@@ -63,11 +63,16 @@ export function SettingsTab({ user, settings, onRefresh }: SettingsTabProps) {
 
     setSaving(true);
     try {
-      await saveSiteSettings(user, parsed.data, settings !== null);
+      await updateSiteSettingsApi(token, parsed.data);
       await onRefresh();
       setSuccess('تم حفظ إعدادات التطبيق وقنوات التواصل بنجاح.');
-    } catch {
-      setError('تعذر حفظ الإعدادات. تأكد من صلاحية المدير والاتصال بالشبكة.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'تعذر حفظ الإعدادات.';
+      if (msg.includes('انتهت صلاحية الجلسة') || msg.includes('يلزم تسجيل الدخول')) {
+        onUnauthorized();
+        return;
+      }
+      setError(msg);
     } finally {
       setSaving(false);
     }

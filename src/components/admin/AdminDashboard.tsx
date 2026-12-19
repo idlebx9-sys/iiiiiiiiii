@@ -1,44 +1,37 @@
 import { useCallback, useEffect, useState } from 'react';
-import { signInWithPopup, signOut, type User } from 'firebase/auth';
 import {
   ArrowRight,
+  Eye,
+  EyeOff,
   FileText,
   History,
+  Lock,
   LogOut,
   Package,
   RefreshCw,
   Settings,
   Shield,
-  ShieldAlert,
 } from 'lucide-react';
 import { BrandLogo } from '../BrandLogo';
 import { ReleasesTab } from './ReleasesTab';
 import { SettingsTab } from './SettingsTab';
 import { SecurityTab } from './SecurityTab';
 import { AuditLogTab } from './AuditLogTab';
-import { auth, googleProvider } from '../../lib/firebase';
 import {
-  checkIsRegisteredAdmin,
-  checkServerAdminStatus,
-  fetchAdmins,
-  fetchAllReleasesForAdmin,
-  fetchAuditLogs,
-  fetchDownloadStats,
-  fetchSiteSettings,
-  listServerUploads,
-} from '../../lib/dataService';
-import {
-  OWNER_ADMIN_EMAIL,
-  type AdminUserRecord,
-  type AuditLogRecord,
-  type ReleaseRecord,
-  type ServerUploadedFile,
-  type SiteSettings,
+  fetchAdminAuthState,
+  fetchAdminDashboard,
+  loginAdmin,
+  logoutAdmin,
+  setupAdminAccount,
+} from '../../lib/apiClient';
+import type {
+  AuditLogRecord,
+  ReleaseRecord,
+  ServerUploadedFile,
+  SiteSettings,
 } from '../../types';
 
 interface AdminDashboardProps {
-  user: User | null;
-  authReady: boolean;
   onBackToSite: () => void;
   onPublicDataChanged: () => Promise<void>;
 }
@@ -46,127 +39,150 @@ interface AdminDashboardProps {
 type AdminTab = 'releases' | 'settings' | 'security' | 'audit';
 
 export function AdminDashboard({
-  user,
-  authReady,
   onBackToSite,
   onPublicDataChanged,
 }: AdminDashboardProps) {
   const [activeTab, setActiveTab] = useState<AdminTab>('releases');
-  const [checkingRole, setCheckingRole] = useState(false);
-  const [isAuthorized, setIsAuthorized] = useState(false);
-  const [canUseServerUpload, setCanUseServerUpload] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-  const [signingIn, setSigningIn] = useState(false);
 
+  // Auth state (Bearer session token lives strictly in React memory)
+  const [authMode, setAuthMode] = useState<'loading' | 'setup' | 'login' | 'env'>('loading');
+  const [token, setToken] = useState<string | null>(null);
+  const [username, setUsername] = useState<string>('');
+  const [sessionMode, setSessionMode] = useState<'env' | 'store'>('store');
+
+  // Login / Setup form inputs
+  const [inputUsername, setInputUsername] = useState('');
+  const [inputPassword, setInputPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [submittingAuth, setSubmittingAuth] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  // Dashboard data
   const [releases, setReleases] = useState<ReleaseRecord[]>([]);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
   const [stats, setStats] = useState<Record<string, number>>({});
-  const [admins, setAdmins] = useState<AdminUserRecord[]>([]);
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [serverFiles, setServerFiles] = useState<ServerUploadedFile[]>([]);
   const [loadingData, setLoadingData] = useState(false);
 
-  const isOwner =
-    Boolean(user?.emailVerified) &&
-    (user?.email || '').toLowerCase() === OWNER_ADMIN_EMAIL;
+  const loadAuthState = useCallback(async () => {
+    try {
+      const state = await fetchAdminAuthState();
+      setAuthMode(state.mode);
+    } catch {
+      setAuthMode('login');
+    }
+  }, []);
 
-  const loadAdminData = useCallback(
-    async (currentUser: User, serverAllowed: boolean) => {
+  useEffect(() => {
+    void loadAuthState();
+  }, [loadAuthState]);
+
+  const handleUnauthorized = useCallback(() => {
+    setToken(null);
+    setUsername('');
+    setReleases([]);
+    setLogs([]);
+    setServerFiles([]);
+    setAuthError('انتهت صلاحية الجلسة. يرجى تسجيل الدخول مرة أخرى.');
+    void loadAuthState();
+  }, [loadAuthState]);
+
+  const loadDashboardData = useCallback(
+    async (activeToken: string) => {
       setLoadingData(true);
       try {
-        const [rels, siteSet, dlStats, adminList, auditList, uploads] = await Promise.all([
-          fetchAllReleasesForAdmin(),
-          fetchSiteSettings(),
-          fetchDownloadStats(),
-          fetchAdmins(),
-          fetchAuditLogs(),
-          serverAllowed ? listServerUploads(currentUser).catch(() => []) : Promise.resolve([]),
-        ]);
-        setReleases(rels);
-        setSettings(siteSet);
-        setStats(dlStats);
-        setAdmins(adminList);
-        setLogs(auditList);
-        setServerFiles(uploads);
+        const data = await fetchAdminDashboard(activeToken);
+        setUsername(data.username);
+        setSessionMode(data.authMode);
+        setReleases(data.releases);
+        setSettings(data.settings);
+        setStats(data.stats);
+        setLogs(data.auditLogs);
+        setServerFiles(data.serverFiles);
       } catch (err) {
-        console.error('Admin data load error:', err);
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('انتهت صلاحية الجلسة') || msg.includes('يلزم تسجيل الدخول')) {
+          handleUnauthorized();
+        }
       } finally {
         setLoadingData(false);
       }
     },
-    []
+    [handleUnauthorized]
   );
 
-  useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
-      setIsAuthorized(false);
-      setCanUseServerUpload(false);
+  const handleRefresh = useCallback(async () => {
+    if (!token) return;
+    await Promise.all([loadDashboardData(token), onPublicDataChanged()]);
+  }, [token, loadDashboardData, onPublicDataChanged]);
+
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError(null);
+
+    const cleanUser = inputUsername.trim();
+    if (!cleanUser || !inputPassword) {
+      setAuthError('يرجى إدخال اسم المستخدم وكلمة المرور.');
       return;
     }
 
-    let cancelled = false;
-    setCheckingRole(true);
-    setAuthError(null);
-
-    const verifyAccess = async () => {
-      const ownerMatch =
-        user.emailVerified && (user.email || '').toLowerCase() === OWNER_ADMIN_EMAIL;
-      const registered = user.emailVerified ? await checkIsRegisteredAdmin(user.uid) : false;
-      const allowed = ownerMatch || registered;
-      const serverAllowed = allowed ? await checkServerAdminStatus(user) : false;
-
-      if (cancelled) return;
-      setIsAuthorized(allowed);
-      setCanUseServerUpload(serverAllowed);
-      setCheckingRole(false);
-
-      if (allowed) {
-        await loadAdminData(user, serverAllowed);
+    if (authMode === 'setup') {
+      if (cleanUser.length < 3) {
+        setAuthError('اسم المستخدم يجب أن يكون 3 أحرف على الأقل.');
+        return;
       }
-    };
+      if (inputPassword.length < 8) {
+        setAuthError('كلمة المرور يجب أن تكون 8 أحرف على الأقل.');
+        return;
+      }
+      if (inputPassword !== confirmPassword) {
+        setAuthError('كلمتا المرور غير متطابقتين.');
+        return;
+      }
+    }
 
-    void verifyAccess();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, user, loadAdminData]);
-
-  const handleRefresh = useCallback(async () => {
-    if (!user || !isAuthorized) return;
-    await Promise.all([loadAdminData(user, canUseServerUpload), onPublicDataChanged()]);
-  }, [user, isAuthorized, canUseServerUpload, loadAdminData, onPublicDataChanged]);
-
-  const handleSignIn = async () => {
-    setAuthError(null);
-    setSigningIn(true);
+    setSubmittingAuth(true);
     try {
-      await signInWithPopup(auth, googleProvider);
+      const session =
+        authMode === 'setup'
+          ? await setupAdminAccount(cleanUser, inputPassword)
+          : await loginAdmin(cleanUser, inputPassword);
+
+      setToken(session.token);
+      setUsername(session.username);
+      setSessionMode(session.mode);
+      setInputPassword('');
+      setConfirmPassword('');
+      await loadDashboardData(session.token);
     } catch (err) {
-      const message = err instanceof Error ? err.message : '';
-      if (message.includes('popup-closed-by-user')) {
-        setAuthError('تم إغلاق نافذة تسجيل الدخول قبل الإكمال.');
-      } else {
-        setAuthError('تعذر إتمام تسجيل الدخول عبر Google. حاول مرة أخرى.');
-      }
+      setAuthError(err instanceof Error ? err.message : 'فشل التحقق من بيانات الدخول.');
     } finally {
-      setSigningIn(false);
+      setSubmittingAuth(false);
     }
   };
 
   const handleSignOut = async () => {
-    await signOut(auth);
-    setIsAuthorized(false);
-    setCanUseServerUpload(false);
+    if (token) {
+      await logoutAdmin(token);
+    }
+    setToken(null);
+    setUsername('');
+    setInputPassword('');
+    setAuthError(null);
     setReleases([]);
-    setAdmins([]);
     setLogs([]);
     setServerFiles([]);
+    await loadAuthState();
   };
 
-  // Loading auth state
-  if (!authReady || checkingRole) {
+  const handleTokenRotated = (nextToken: string, nextUsername: string) => {
+    setToken(nextToken);
+    setUsername(nextUsername);
+  };
+
+  if (authMode === 'loading') {
     return (
       <div
         dir="rtl"
@@ -174,14 +190,16 @@ export function AdminDashboard({
       >
         <div className="text-center space-y-4">
           <BrandLogo className="w-14 h-14 rounded-xl mx-auto" alt="IDLEB GAME" />
-          <p className="text-sm text-[#A69EC0]">جاري التحقق من الجلسة والصلاحيات...</p>
+          <p className="text-sm text-[#A69EC0]">جاري التحقق من حالة الأمان...</p>
         </div>
       </div>
     );
   }
 
-  // Unauthenticated Gate
-  if (!user) {
+  // First-Run Setup or Login Gate (Username + Password only — zero Google Auth)
+  if (!token) {
+    const isSetup = authMode === 'setup';
+
     return (
       <div
         dir="rtl"
@@ -191,14 +209,22 @@ export function AdminDashboard({
           <div className="flex items-center gap-3.5">
             <BrandLogo className="w-12 h-12 rounded-xl" alt="IDLEB GAME" />
             <div>
-              <h1 className="text-xl font-bold text-white">لوحة إدارة IDLEB GAME</h1>
-              <p className="text-xs text-[#A69EC0]">منطقة محمية ومخصصة للمدير المعتمد فقط</p>
+              <h1 className="text-xl font-bold text-white">
+                {isSetup ? 'إعداد حساب المدير لأول مرة' : 'تسجيل دخول المدير'}
+              </h1>
+              <p className="text-xs text-[#A69EC0]">
+                {isSetup
+                  ? 'عيّن اسم المستخدم وكلمة المرور لقفل لوحة الإدارة فوراً'
+                  : 'لوحة إدارة IDLEB GAME محمية باسم مستخدم وكلمة مرور'}
+              </p>
             </div>
           </div>
 
-          <p className="text-sm text-[#A69EC0] leading-relaxed">
-            لضمان أعلى مستوى من الأمان ضد الاختراق، لا تستخدم هذه اللوحة كلمات مرور ثابتة أو رموزاً محفوظة محلياً. يتم الدخول حصراً عبر حساب Google الموثّق والمصرّح له.
-          </p>
+          {isSetup && (
+            <p className="text-sm text-[#C4B5FD] leading-relaxed bg-[#1A1230] border border-[#342161] rounded-lg px-4 py-3">
+              هذه الصفحة تظهر لمرة واحدة فقط قبل تعيين بيانات المدير. بمجرد الحفظ يتم إغلاقها نهائياً وتُشفّر كلمة المرور على الخادم.
+            </p>
+          )}
 
           {authError && (
             <div className="px-4 py-3 rounded-lg bg-[#2A1219] border border-[#5C1F2F] text-sm text-[#FCA5A5]">
@@ -206,67 +232,105 @@ export function AdminDashboard({
             </div>
           )}
 
-          <div className="space-y-3">
-            <button
-              type="button"
-              disabled={signingIn}
-              onClick={handleSignIn}
-              className="w-full inline-flex items-center justify-center gap-2.5 px-5 py-3 text-sm font-semibold rounded-lg bg-[#5D10D6] hover:bg-[#7228EA] disabled:opacity-60 text-white transition-colors"
-            >
-              <Shield className="w-4 h-4" />
-              <span>{signingIn ? 'جاري التحقق...' : 'تسجيل الدخول الآمن عبر Google'}</span>
-            </button>
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
+            <div>
+              <label
+                htmlFor="admin-username"
+                className="block text-sm font-medium text-[#E5E0F2] mb-1.5"
+              >
+                اسم المستخدم
+              </label>
+              <input
+                id="admin-username"
+                type="text"
+                dir="ltr"
+                required
+                autoComplete="username"
+                value={inputUsername}
+                onChange={(e) => setInputUsername(e.target.value)}
+                placeholder="admin"
+                className="w-full px-3.5 py-2.5 text-sm font-mono rounded-lg bg-[#0A0810] border border-[#241D3A] text-white placeholder-[#6D6485] focus:outline-none focus:border-[#7228EA]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="admin-password"
+                className="block text-sm font-medium text-[#E5E0F2] mb-1.5"
+              >
+                {isSetup ? 'كلمة المرور (8 أحرف على الأقل)' : 'كلمة المرور'}
+              </label>
+              <div className="relative">
+                <input
+                  id="admin-password"
+                  type={showPassword ? 'text' : 'password'}
+                  dir="ltr"
+                  required
+                  minLength={isSetup ? 8 : 1}
+                  autoComplete={isSetup ? 'new-password' : 'current-password'}
+                  value={inputPassword}
+                  onChange={(e) => setInputPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full pl-11 pr-3.5 py-2.5 text-sm font-mono rounded-lg bg-[#0A0810] border border-[#241D3A] text-white placeholder-[#6D6485] focus:outline-none focus:border-[#7228EA]"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-[#A69EC0] hover:text-white"
+                  aria-label={showPassword ? 'إخفاء كلمة المرور' : 'إظهار كلمة المرور'}
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            {isSetup && (
+              <div>
+                <label
+                  htmlFor="admin-password-confirm"
+                  className="block text-sm font-medium text-[#E5E0F2] mb-1.5"
+                >
+                  تأكيد كلمة المرور
+                </label>
+                <input
+                  id="admin-password-confirm"
+                  type={showPassword ? 'text' : 'password'}
+                  dir="ltr"
+                  required
+                  minLength={8}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-3.5 py-2.5 text-sm font-mono rounded-lg bg-[#0A0810] border border-[#241D3A] text-white placeholder-[#6D6485] focus:outline-none focus:border-[#7228EA]"
+                />
+              </div>
+            )}
 
             <button
-              type="button"
-              onClick={onBackToSite}
-              className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg border border-[#241D3A] text-[#A69EC0] hover:text-white transition-colors"
+              type="submit"
+              disabled={submittingAuth}
+              className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 text-sm font-semibold rounded-lg bg-[#5D10D6] hover:bg-[#7228EA] disabled:opacity-60 text-white transition-colors"
             >
-              <ArrowRight className="w-4 h-4" />
-              <span>العودة إلى الموقع الرئيسي</span>
+              <Lock className="w-4 h-4" />
+              <span>
+                {submittingAuth
+                  ? 'جاري التحقق...'
+                  : isSetup
+                  ? 'حفظ وقفل لوحة الإدارة'
+                  : 'دخول إلى لوحة الإدارة'}
+              </span>
             </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
+          </form>
 
-  // Signed in but unauthorized account
-  if (!isAuthorized) {
-    return (
-      <div
-        dir="rtl"
-        className="min-h-screen bg-[#0A0810] text-white flex items-center justify-center p-6"
-      >
-        <div className="max-w-md w-full rounded-2xl bg-[#13101E] border border-[#4A1C28] p-8 space-y-5 text-center">
-          <ShieldAlert className="w-11 h-11 text-[#FCA5A5] mx-auto" />
-          <h1 className="text-xl font-bold text-white">وصول مرفوض</h1>
-          <p className="text-sm text-[#A69EC0] leading-relaxed">
-            الحساب الحالي{' '}
-            <span dir="ltr" className="font-mono text-white">
-              {user.email}
-            </span>{' '}
-            غير مصرح له بالدخول إلى لوحة إدارة IDLEB GAME.
-          </p>
-          <p className="text-xs text-[#A69EC0]">
-            معرف UID: <span dir="ltr" className="font-mono">{user.uid}</span>
-          </p>
-          <div className="flex flex-col gap-3 pt-2">
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="w-full px-5 py-2.5 text-sm font-semibold rounded-lg bg-[#5D10D6] hover:bg-[#7228EA] text-white transition-colors"
-            >
-              تسجيل الخروج وتبديل الحساب
-            </button>
-            <button
-              type="button"
-              onClick={onBackToSite}
-              className="w-full px-5 py-2.5 text-sm font-medium rounded-lg border border-[#241D3A] text-[#A69EC0] hover:text-white transition-colors"
-            >
-              العودة إلى الموقع الرئيسي
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onBackToSite}
+            className="w-full inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-medium rounded-lg border border-[#241D3A] text-[#A69EC0] hover:text-white transition-colors"
+          >
+            <ArrowRight className="w-4 h-4" />
+            <span>العودة إلى الموقع الرئيسي</span>
+          </button>
         </div>
       </div>
     );
@@ -275,7 +339,7 @@ export function AdminDashboard({
   const navItems: { id: AdminTab; label: string; icon: typeof Package }[] = [
     { id: 'releases', label: 'الإصدارات والتحديثات', icon: Package },
     { id: 'settings', label: 'قنوات التواصل', icon: Settings },
-    { id: 'security', label: 'الأمان والمديرون', icon: Shield },
+    { id: 'security', label: 'الأمان وبيانات الدخول', icon: Shield },
     { id: 'audit', label: 'سجل النشاطات', icon: History },
   ];
 
@@ -323,9 +387,9 @@ export function AdminDashboard({
 
         <div className="hidden lg:block mt-auto p-4 border-t border-[#241D3A] space-y-3">
           <div className="min-w-0">
-            <p className="text-xs text-[#A69EC0] mb-0.5">{isOwner ? 'المالك الرئيسي' : 'مدير'}</p>
+            <p className="text-xs text-[#A69EC0] mb-0.5">مدير النظام</p>
             <p dir="ltr" className="text-xs font-mono text-white truncate text-right">
-              {user.email}
+              {username}
             </p>
           </div>
           <button
@@ -376,24 +440,30 @@ export function AdminDashboard({
         <main className="flex-1 p-5 sm:p-8 max-w-5xl w-full">
           {activeTab === 'releases' && (
             <ReleasesTab
-              user={user}
+              token={token}
               releases={releases}
               stats={stats}
-              canUploadToServer={canUseServerUpload}
               onRefresh={handleRefresh}
+              onUnauthorized={handleUnauthorized}
             />
           )}
           {activeTab === 'settings' && (
-            <SettingsTab user={user} settings={settings} onRefresh={handleRefresh} />
+            <SettingsTab
+              token={token}
+              settings={settings}
+              onRefresh={handleRefresh}
+              onUnauthorized={handleUnauthorized}
+            />
           )}
           {activeTab === 'security' && (
             <SecurityTab
-              user={user}
-              isOwner={isOwner}
-              admins={admins}
+              token={token}
+              username={username}
+              authMode={sessionMode}
               serverFiles={serverFiles}
-              canManageServerFiles={canUseServerUpload}
+              onTokenRotated={handleTokenRotated}
               onRefresh={handleRefresh}
+              onUnauthorized={handleUnauthorized}
             />
           )}
           {activeTab === 'audit' && <AuditLogTab logs={logs} />}

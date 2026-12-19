@@ -1,5 +1,4 @@
 import { useRef, useState } from 'react';
-import type { User } from 'firebase/auth';
 import {
   Download,
   Eye,
@@ -11,11 +10,11 @@ import {
   X,
 } from 'lucide-react';
 import {
-  removeRelease,
-  saveRelease,
+  createReleaseApi,
+  deleteReleaseApi,
+  updateReleaseApi,
   uploadApkWithProgress,
-  writeAuditLog,
-} from '../../lib/dataService';
+} from '../../lib/apiClient';
 import {
   formatNumber,
   releaseInputSchema,
@@ -29,11 +28,11 @@ import {
 } from '../../types';
 
 interface ReleasesTabProps {
-  user: User;
+  token: string;
   releases: ReleaseRecord[];
   stats: Record<string, number>;
-  canUploadToServer: boolean;
   onRefresh: () => Promise<void>;
+  onUnauthorized: () => void;
 }
 
 interface FormState {
@@ -53,7 +52,7 @@ interface FormState {
   isLatest: boolean;
 }
 
-function createEmptyForm(hasExistingReleases: boolean): FormState {
+function createEmptyForm(): FormState {
   return {
     version: '',
     title: '',
@@ -68,20 +67,20 @@ function createEmptyForm(hasExistingReleases: boolean): FormState {
     minAndroid: 'أندرويد 8.0+',
     releaseDate: new Date().toISOString().slice(0, 10),
     isPublished: true,
-    isLatest: !hasExistingReleases || true,
+    isLatest: true,
   };
 }
 
 export function ReleasesTab({
-  user,
+  token,
   releases,
   stats,
-  canUploadToServer,
   onRefresh,
+  onUnauthorized,
 }: ReleasesTabProps) {
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<FormState>(() => createEmptyForm(releases.length > 0));
+  const [form, setForm] = useState<FormState>(() => createEmptyForm());
   const [formError, setFormError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -92,10 +91,7 @@ export function ReleasesTab({
 
   const openCreateForm = () => {
     setEditingId(null);
-    setForm(createEmptyForm(releases.length > 0));
-    if (!canUploadToServer) {
-      setForm((prev) => ({ ...prev, storageType: 'external' }));
-    }
+    setForm(createEmptyForm());
     setFormError(null);
     setSuccessMsg(null);
     setShowForm(true);
@@ -124,6 +120,15 @@ export function ReleasesTab({
     setShowForm(true);
   };
 
+  const handleApiError = (err: unknown, fallback: string) => {
+    const message = err instanceof Error ? err.message : fallback;
+    if (message.includes('انتهت صلاحية الجلسة') || message.includes('يلزم تسجيل الدخول')) {
+      onUnauthorized();
+      return;
+    }
+    setFormError(message);
+  };
+
   const handleFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -133,7 +138,7 @@ export function ReleasesTab({
     setUploadProgress(0);
 
     try {
-      const result = await uploadApkWithProgress(user, file, setUploadProgress);
+      const result = await uploadApkWithProgress(token, file, setUploadProgress);
       setForm((prev) => ({
         ...prev,
         storageType: 'server',
@@ -142,14 +147,9 @@ export function ReleasesTab({
         fileSize: result.fileSize,
         sha256: result.sha256,
       }));
-      await writeAuditLog(
-        user,
-        'file_uploaded',
-        `رفع ملف ${result.fileName} (${result.fileSize})`
-      );
       setSuccessMsg(`تم رفع الملف وفحص البصمة بنجاح (${result.fileSize}).`);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'فشل رفع ملف APK.');
+      handleApiError(err, 'فشل رفع ملف APK.');
     } finally {
       setUploading(false);
       if (fileInputRef.current) {
@@ -193,24 +193,22 @@ export function ReleasesTab({
 
     setSaving(true);
     try {
-      await saveRelease(
-        user,
-        {
-          ...parsed.data,
-          serverFileName: parsed.data.serverFileName || '',
-          sha256: parsed.data.sha256 || '',
-        },
-        editingId || undefined,
-        releases
-      );
+      const payload = {
+        ...parsed.data,
+        serverFileName: parsed.data.serverFileName || '',
+        sha256: parsed.data.sha256 || '',
+      };
+      if (editingId) {
+        await updateReleaseApi(token, editingId, payload);
+      } else {
+        await createReleaseApi(token, payload);
+      }
       await onRefresh();
       setShowForm(false);
       setEditingId(null);
       setSuccessMsg(editingId ? 'تم حفظ تعديلات الإصدار بنجاح.' : 'تم نشر الإصدار الجديد بنجاح.');
     } catch (err) {
-      setFormError(
-        err instanceof Error ? 'تعذر حفظ الإصدار في قاعدة البيانات. تحقق من الصلاحيات.' : 'حدث خطأ.'
-      );
+      handleApiError(err, 'تعذر حفظ الإصدار.');
     } finally {
       setSaving(false);
     }
@@ -219,30 +217,25 @@ export function ReleasesTab({
   const handleTogglePublish = async (rel: ReleaseRecord) => {
     setFormError(null);
     try {
-      await saveRelease(
-        user,
-        {
-          version: rel.version,
-          title: rel.title,
-          summary: rel.summary,
-          category: rel.category,
-          changelog: rel.changelog,
-          downloadUrl: rel.downloadUrl,
-          storageType: rel.storageType,
-          serverFileName: rel.serverFileName || '',
-          fileSize: rel.fileSize,
-          sha256: rel.sha256 || '',
-          minAndroid: rel.minAndroid,
-          releaseDate: rel.releaseDate,
-          isPublished: !rel.isPublished,
-          isLatest: rel.isLatest,
-        },
-        rel.id,
-        releases
-      );
+      await updateReleaseApi(token, rel.id, {
+        version: rel.version,
+        title: rel.title,
+        summary: rel.summary,
+        category: rel.category,
+        changelog: rel.changelog,
+        downloadUrl: rel.downloadUrl,
+        storageType: rel.storageType,
+        serverFileName: rel.serverFileName || '',
+        fileSize: rel.fileSize,
+        sha256: rel.sha256 || '',
+        minAndroid: rel.minAndroid,
+        releaseDate: rel.releaseDate,
+        isPublished: !rel.isPublished,
+        isLatest: rel.isLatest,
+      });
       await onRefresh();
-    } catch {
-      setFormError('تعذر تغيير حالة نشر الإصدار.');
+    } catch (err) {
+      handleApiError(err, 'تعذر تغيير حالة نشر الإصدار.');
     }
   };
 
@@ -250,11 +243,11 @@ export function ReleasesTab({
     setDeletingId(rel.id);
     setFormError(null);
     try {
-      await removeRelease(user, rel);
+      await deleteReleaseApi(token, rel.id);
       await onRefresh();
       setSuccessMsg(`تم حذف الإصدار ${rel.version}.`);
-    } catch {
-      setFormError('تعذر حذف الإصدار.');
+    } catch (err) {
+      handleApiError(err, 'تعذر حذف الإصدار.');
     } finally {
       setDeletingId(null);
     }
@@ -449,7 +442,7 @@ export function ReleasesTab({
                     type="file"
                     accept=".apk,.xapk,.aab"
                     onChange={handleFileChange}
-                    disabled={uploading || !canUploadToServer}
+                    disabled={uploading}
                     className="hidden"
                     id="apk-upload-input"
                   />
@@ -463,7 +456,7 @@ export function ReleasesTab({
                   <label
                     htmlFor="apk-upload-input"
                     className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold rounded-lg transition-colors ${
-                      uploading || !canUploadToServer
+                      uploading
                         ? 'bg-[#241D3A] text-[#7C7396] cursor-not-allowed'
                         : 'bg-[#5D10D6] hover:bg-[#7228EA] text-white cursor-pointer'
                     }`}
@@ -471,11 +464,6 @@ export function ReleasesTab({
                     <Upload className="w-4 h-4" />
                     <span>{uploading ? `جاري الرفع ${uploadProgress}%` : 'اختيار ملف APK'}</span>
                   </label>
-                  {!canUploadToServer && (
-                    <p className="text-xs text-[#FCA5A5] mt-3">
-                      هذا الحساب لا يملك صلاحية رفع الملفات مباشرة إلى الخادم. يمكنك استخدام رابط خارجي HTTPS.
-                    </p>
-                  )}
                 </div>
 
                 {uploading && (
@@ -494,7 +482,7 @@ export function ReleasesTab({
                 )}
 
                 <p className="text-xs text-[#A69EC0] leading-relaxed">
-                  ملاحظة: للحفاظ على توفر الملف بشكل دائم عند إعادة نشر أو تحديث الخادم، يمكنك أيضاً رفعه على خدمة تخزين خارجية (مثل GitHub Releases أو Cloudflare R2) ووضع الرابط في خيار &quot;رابط تحميل خارجي&quot;.
+                  ملاحظة: لضمان بقاء رابط التحميل دائماً حتى عند إعادة تشغيل الاستضافة، يُفضَّل أيضاً الاحتفاظ برابط مباشر خارجي (HTTPS).
                 </p>
               </div>
             ) : (

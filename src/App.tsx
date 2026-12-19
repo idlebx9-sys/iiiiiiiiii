@@ -1,28 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { PublicPortal } from './components/PublicPortal';
 import { AdminDashboard } from './components/admin/AdminDashboard';
-import { auth, isQuotaExceededError } from './lib/firebase';
-import {
-  fetchDownloadStats,
-  fetchPublicReleases,
-  fetchSiteSettings,
-  trackReleaseDownload,
-} from './lib/dataService';
+import { fetchPublicPortal, trackPublicDownload } from './lib/apiClient';
 import { sanitizeHref } from './lib/validation';
-import type { ReleaseRecord, SiteSettings } from './types';
+import { ADMIN_ROUTE_SLUG, type ReleaseRecord, type SiteSettings } from './types';
 
-function shouldStartInAdminView(): boolean {
-  return window.location.hash === '#admin' || window.location.pathname === '/admin';
+function isAdminRoute(): boolean {
+  const path = window.location.pathname.replace(/\/+$/, '').toLowerCase();
+  const hash = window.location.hash.replace(/^#\/?/, '').toLowerCase();
+  return path === `/${ADMIN_ROUTE_SLUG}` || hash === ADMIN_ROUTE_SLUG;
 }
 
 export default function App() {
   const [view, setView] = useState<'public' | 'admin'>(() =>
-    shouldStartInAdminView() ? 'admin' : 'public'
+    isAdminRoute() ? 'admin' : 'public'
   );
-  const [user, setUser] = useState<User | null>(null);
-  const [authReady, setAuthReady] = useState(false);
 
   const [releases, setReleases] = useState<ReleaseRecord[]>([]);
   const [settings, setSettings] = useState<SiteSettings | null>(null);
@@ -31,60 +24,38 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      setAuthReady(true);
-    });
-    return unsubscribe;
-  }, []);
-
-  useEffect(() => {
-    const handleHashChange = () => {
-      setView(shouldStartInAdminView() ? 'admin' : 'public');
+    const syncRoute = () => {
+      setView(isAdminRoute() ? 'admin' : 'public');
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('hashchange', syncRoute);
+    window.addEventListener('popstate', syncRoute);
+    return () => {
+      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', syncRoute);
+    };
   }, []);
 
   const loadPublicData = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const [rels, siteSet, dlStats] = await Promise.all([
-        fetchPublicReleases(),
-        fetchSiteSettings(),
-        fetchDownloadStats(),
-      ]);
-      setReleases(rels);
-      setSettings(siteSet);
-      setStats(dlStats);
-    } catch (err) {
-      if (isQuotaExceededError(err)) {
-        setError('تم الوصول مؤقتاً إلى الحد اليومي لقراءة البيانات. يرجى المحاولة لاحقاً.');
-      } else {
-        setError('تعذر تحميل بيانات التطبيق حالياً. يرجى إعادة المحاولة.');
-      }
+      const data = await fetchPublicPortal();
+      setReleases(data.releases);
+      setSettings(data.settings);
+      setStats(data.stats);
+    } catch {
+      setError('تعذر تحميل بيانات التطبيق حالياً. يرجى إعادة المحاولة.');
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (authReady) {
-      void loadPublicData();
-    }
-  }, [authReady, loadPublicData]);
-
-  const handleOpenAdmin = () => {
-    window.location.hash = 'admin';
-    setView('admin');
-    window.scrollTo({ top: 0, behavior: 'auto' });
-  };
+    void loadPublicData();
+  }, [loadPublicData]);
 
   const handleBackToSite = () => {
-    if (window.location.hash === '#admin') {
-      window.location.hash = '';
-    }
+    window.history.pushState({}, '', '/');
     setView('public');
     window.scrollTo({ top: 0, behavior: 'auto' });
   };
@@ -93,14 +64,16 @@ export default function App() {
     const safeUrl = sanitizeHref(release.downloadUrl);
     if (safeUrl === '#') return;
 
-    // Optimistic UI update + isolated Firestore increment
     setStats((prev) => ({
       ...prev,
       [release.id]: (prev[release.id] ?? 0) + 1,
     }));
-    void trackReleaseDownload(release.id);
+    void trackPublicDownload(release.id).then((updatedCount) => {
+      if (typeof updatedCount === 'number') {
+        setStats((prev) => ({ ...prev, [release.id]: updatedCount }));
+      }
+    });
 
-    // Safe anchor click (avoids window.open popup blocking inside iframe)
     const link = document.createElement('a');
     link.href = safeUrl;
     if (safeUrl.startsWith('/api/downloads/')) {
@@ -118,8 +91,6 @@ export default function App() {
     <ErrorBoundary>
       {view === 'admin' ? (
         <AdminDashboard
-          user={user}
-          authReady={authReady}
           onBackToSite={handleBackToSite}
           onPublicDataChanged={loadPublicData}
         />
@@ -132,7 +103,6 @@ export default function App() {
           error={error}
           onRetry={loadPublicData}
           onDownload={handleDownload}
-          onOpenAdmin={handleOpenAdmin}
         />
       )}
     </ErrorBoundary>

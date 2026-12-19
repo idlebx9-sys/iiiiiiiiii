@@ -142,10 +142,9 @@ export function formatDisplayDate(isoDate: string): string {
   return isoDate;
 }
 
-export function formatTimestamp(ts: { toDate?: () => Date } | null | undefined): string {
-  if (!ts || typeof ts.toDate !== 'function') return '—';
-  const d = ts.toDate();
-  return d.toISOString().slice(0, 16).replace('T', ' ');
+export function formatTimestamp(ts: string | null | undefined): string {
+  if (!ts || typeof ts !== 'string') return '—';
+  return ts.slice(0, 16).replace('T', ' ');
 }
 
 export function formatNumber(n: number): string {
